@@ -16,7 +16,7 @@ interface RaceEvent {
 export function useGoogleCalendar() {
     // Googleカレンダーにイベントを追加
     const addToCalendar = (sectionTitle: string, period: Period, events: RaceEvent[]) => {
-        const title = `${sectionTitle} ${period.title}`
+        const title = `JRA ${sectionTitle} ${period.title}`
 
         // レース情報のテキストを作成
         let details = ''
