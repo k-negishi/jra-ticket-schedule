@@ -1,10 +1,11 @@
 <script lang="ts" setup>
-import { ref, computed, onMounted, watch, type ComputedRef } from 'vue'
-import dayjs, { Dayjs } from 'dayjs'
+import { watch } from 'vue'
+import dayjs from 'dayjs'
 import ja from 'dayjs/locale/ja'
-import flatpickr from 'flatpickr'
 import 'flatpickr/dist/flatpickr.min.css'
 import { Japanese } from 'flatpickr/dist/l10n/ja.js'
+import { useRaceSchedule } from '@/composables/useRaceSchedule'
+import { useGoogleCalendar } from '@/composables/useGoogleCalendar'
 
 // day.js ロケール設定
 dayjs.locale(ja)
@@ -12,184 +13,25 @@ dayjs.locale(ja)
 // Japaneseロケールに週の開始日を設定
 Japanese.firstDayOfWeek = 1 // 月曜始まり
 
-// 日付を管理する変数
-const selectedDate = ref<string | null>(null)
+const { selectedDate, events, loading, error, fetchEvents, isValidRaceDay, salePeriods } =
+    useRaceSchedule()
 
-interface RaceEvent {
-    race_name: string
-    location: string
-}
-const events = ref<RaceEvent[]>([])
+const { addToCalendar } = useGoogleCalendar()
 
-// 選択日付に応じて API から開催情報を取得
-const fetchEvents = async (dateString: string) => {
-    const d = dayjs(dateString)
-    const year = d.format('YYYY')
-    const month = d.format('M') // 0 埋めは不要
-    const day = d.format('D')
-    const url = `https://hrwqlokwkuzy4hoksjkzp3gb7y0anmkd.lambda-url.ap-northeast-1.on.aws/jra-calendar/events?year=${year}&month=${month}&day=${day}`
-
-    try {
-        const res = await fetch(url)
-        if (!res.ok) throw new Error('Network response was not ok')
-        const data = await res.json()
-        events.value = data.events ?? []
-    } catch (error) {
-        console.error(error)
-        events.value = []
-    }
-}
-
-// Flatpickr カレンダー設定
-const flatpickrOptions = {
-    locale: Japanese,
-    dateFormat: 'Y-m-d',
-    defaultDate: null,
-    weekNumbers: false,
-    disableMobile: true,
-    onChange: (selectedDates: Date[]) => {
-        selectedDate.value = dayjs(selectedDates[0]).format('YYYY-MM-DD')
-    }
-}
-
-// カレンダー初期化関数
-const initializeFlatpickr = () => {
-    const calendarElement = document.querySelector('#calendar') as HTMLInputElement | null
-    if (calendarElement instanceof HTMLInputElement) {
-        //@ts-ignore flatpickrの型定義にあてはまらないため、型エラーを無視
-        flatpickr(calendarElement, flatpickrOptions)
-    }
-}
-
-// FlatpickrをVueライフサイクルに適用
-onMounted(() => {
-    initializeFlatpickr()
-})
-
-// 有効な日付か判定 (土曜または日曜)
-const isEnable = computed(() => {
-    if (selectedDate.value == null) {
-        return false
-    }
-    const originDate = dayjs(selectedDate.value)
-    return originDate.day() == 0 || originDate.day() == 6
-})
-
-// 選択日が変わったら API 取得
+// 選択日が変わったらAPI取得
 watch(selectedDate, (newDate) => {
     if (newDate == null) {
-        events.value = []
         return
     }
     const weekday = dayjs(newDate).day()
     if (weekday === 0 || weekday === 6) {
         fetchEvents(newDate)
-    } else {
-        events.value = []
     }
 })
 
-// 日付計算用関数
-const calculationDate = (standardSubtractStart: number): Dayjs | undefined => {
-    if (selectedDate.value == null) return undefined
-
-    const originDate = dayjs(selectedDate.value)
-    if (originDate.day() === 0) {
-        // 日曜日
-        return originDate.subtract(standardSubtractStart, 'day')
-    } else if (originDate.day() === 6) {
-        // 土曜日
-        return originDate.subtract(standardSubtractStart - 1, 'day')
-    }
-}
-
-interface Period {
-    startDate: Dayjs | undefined
-    startTime: string
-    endDate: Dayjs | undefined
-    endTime: string
-    title: string
-}
-
-interface SalePeriod {
-    sectionTitle: string
-    periods: {
-        [key: string]: Period
-    }
-}
-
-const salePeriods: ComputedRef<Record<string, SalePeriod>> = computed(() => ({
-    preSale: {
-        sectionTitle: 'JRAカード先行',
-        periods: {
-            entry: {
-                startDate: calculationDate(16),
-                startTime: '18:00',
-                endDate: calculationDate(14),
-                endTime: '13:00',
-                title: '申込期間'
-            },
-            result: {
-                startDate: calculationDate(12),
-                startTime: '18:00',
-                endDate: calculationDate(10),
-                endTime: '13:00',
-                title: '当選確認・購入期間'
-            }
-        }
-    },
-    generalSale: {
-        sectionTitle: '一般抽選',
-        periods: {
-            entry: {
-                startDate: calculationDate(12),
-                startTime: '18:00',
-                endDate: calculationDate(10),
-                endTime: '13:00',
-                title: '申込期間'
-            },
-            result: {
-                startDate: calculationDate(9),
-                startTime: '18:00',
-                endDate: calculationDate(7),
-                endTime: '13:00',
-                title: '当選確認・購入期間'
-            }
-        }
-    },
-    remainingSeat: {
-        sectionTitle: '残席先着',
-        periods: {
-            sale: {
-                startDate: calculationDate(6),
-                startTime: '18:00',
-                endDate: dayjs(selectedDate.value),
-                endTime: '15:00',
-                title: '販売期間'
-            }
-        }
-    }
-}))
-
-// Googleカレンダーにイベントを追加
-const addToCalendar = (sectionTitle: String, period: Period) => {
-    const title = `${sectionTitle} ${period.title}`
-
-    // レース情報のテキストを作成
-    let details = ''
-    if (events.value.length > 0) {
-        details = events.value.map((ev) => `${ev.race_name} - ${ev.location}`).join('\n')
-        details += '\n\n'
-    }
-    details += 'https://jra-tickets.jp/'
-
-    const start =
-        period.startDate?.format('YYYYMMDD') + 'T' + period.startTime.replace(':', '') + '00'
-    const end = period.endDate?.format('YYYYMMDD') + 'T' + period.endTime.replace(':', '') + '00'
-
-    const encodedDetails = encodeURIComponent(details)
-    const googleCalendarUrl = `https://www.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${start}/${end}&details=${encodedDetails}`
-    window.open(googleCalendarUrl, '_blank')
+// カレンダー登録処理
+const handleAddToCalendar = (sectionTitle: string, period: any) => {
+    addToCalendar(sectionTitle, period, events.value || [])
 }
 </script>
 
@@ -208,8 +50,19 @@ const addToCalendar = (sectionTitle: String, period: Period) => {
             />
             <span id="date-instructions" class="sr-only">土曜日または日曜日を選択してください</span>
 
+            <!-- ローディング表示 -->
+            <div v-if="loading" class="loading-message">
+                <div class="loading-spinner"></div>
+                レース情報を取得中...
+            </div>
+
+            <!-- エラー表示 -->
+            <div v-if="error" class="error-message" role="alert">
+                {{ error }}
+            </div>
+
             <!-- 開催レースカード -->
-            <div v-if="events.length" class="event-card">
+            <div v-if="events.length && !loading" class="event-card">
                 <div class="event-card-title">🏇 開催レース 🏇</div>
                 <div class="event-list">
                     <div v-for="(ev, idx) in events" :key="idx" class="event-item">
@@ -219,7 +72,7 @@ const addToCalendar = (sectionTitle: String, period: Period) => {
             </div>
         </div>
 
-        <div v-if="isEnable" class="data-section">
+        <div v-if="isValidRaceDay" class="data-section">
             <section v-for="(sale, key) in salePeriods" :key="key" class="date-group">
                 <h3 class="date-group-title">{{ sale.sectionTitle }}</h3>
                 <article v-for="(period, key) in sale.periods" :key="key" class="date-info">
@@ -228,7 +81,7 @@ const addToCalendar = (sectionTitle: String, period: Period) => {
                         <button
                             type="button"
                             class="add-calendar-button group relative"
-                            @click="addToCalendar(sale.sectionTitle, period)"
+                            @click="handleAddToCalendar(sale.sectionTitle, period)"
                             aria-label="Googleカレンダーに予定を登録する"
                         >
                             <img
@@ -285,13 +138,34 @@ const addToCalendar = (sectionTitle: String, period: Period) => {
     @apply mb-1 flex flex-col items-center;
 }
 
+.loading-message {
+    @apply text-blue-400 text-base font-medium p-2 flex flex-row justify-center gap-2;
+    align-items: center;
+    white-space: nowrap;
+}
+
+.loading-spinner {
+    @apply w-4 h-4 border-2 border-blue-200 border-t-blue-600 rounded-full flex-shrink-0;
+    animation: spin 1s linear infinite;
+    margin: 0;
+}
+
+@keyframes spin {
+    0% {
+        transform: rotate(0deg);
+    }
+    100% {
+        transform: rotate(360deg);
+    }
+}
+
 .event-card {
     @apply w-full border px-4 py-0.5 my-1 mx-4 rounded-lg shadow-sm;
     max-width: 340px;
 }
 
 .event-card-title {
-    @apply font-semibold text-base  mb-2 text-gray-800 text-center;
+    @apply font-semibold text-base mb-2 text-gray-800 text-center;
 }
 
 .event-list {
