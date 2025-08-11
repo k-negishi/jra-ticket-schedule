@@ -31,7 +31,8 @@ watch(selectedDate, (newDate) => {
 
 // カレンダー登録処理
 const handleAddToCalendar = (sectionTitle: string, period: any) => {
-    addToCalendar(sectionTitle, period, [...events.value] || [])
+    const eventList = events.value ?? []
+    addToCalendar(sectionTitle, period, [...eventList])
 }
 </script>
 
